@@ -1,13 +1,14 @@
 {
   "manifest_version": 3,
-  "name": "Skipera Coursera",
-  "version": "1.3.0",
-  "description": "Bản extension độc lập của Skipera: quản lý tác vụ Coursera trong trình duyệt.",
+  "name": "Nextera",
+  "version": "1.4.0",
+  "description": "Nextera: tiện ích quản lý và hỗ trợ hoàn thành tác vụ Coursera trực tiếp trong trình duyệt.",
   "minimum_chrome_version": "120",
   "permissions": [
     "storage",
     "scripting",
-    "cookies"
+    "cookies",
+    "nativeMessaging"
   ],
   "host_permissions": [
     "https://www.coursera.org/*"
@@ -17,7 +18,7 @@
     "https://api.perplexity.ai/*"
   ],
   "action": {
-    "default_title": "Skipera Coursera",
+    "default_title": "Nextera",
     "default_popup": "runner.html"
   },
   "background": {

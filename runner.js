@@ -1,11 +1,37 @@
-import {parseSlug,pendingItems} from './core.js';
+import {parseSlug,pendingItems,videoTypes,assignmentTypes,gradedAssessmentTypes} from './core.js';
 import {providers} from './llm.js';
+import {isTrustedUpdateUrl} from './updater.js';
 const $=id=>document.getElementById(id);
-let state=null,requesting=false,initialized=false;
+let state=null,updateInfo=null,updateDismissed=false,updating=false,requesting=false,initialized=false;
 const labels={idle:'Sẵn sàng',loading:'Đang tải',ready:'Đã tải',running:'Đang chạy',stopping:'Đang dừng',stopped:'Đã dừng',done:'Đã kết thúc',error:'Có lỗi',interrupted:'Bị gián đoạn'};
-const videoTypes=['lecture','supplement'];
-const assignmentTypes=['ungradedAssignment','staffGraded'];
-async function send(type,options){const response=await chrome.runtime.sendMessage({type,options});if(!response?.ok)throw new Error(response?.error||'Không kết nối được tác vụ nền.');return response.state;}
+async function sendRaw(type,options){const response=await chrome.runtime.sendMessage({type,options});if(!response?.ok&&!response?.needsSetup)throw new Error(response?.error||'Không kết nối được tác vụ nền.');return response;}
+async function send(type,options){const response=await sendRaw(type,options);if(response.update!==undefined)renderUpdate(response.update);return response.state;}
+function formatUpdateDate(iso){
+  if(!iso)return '';
+  const d=new Date(iso);
+  return Number.isNaN(d.getTime())?'':d.toLocaleDateString('vi-VN');
+}
+function renderUpdate(info,forceShow=false){
+  updateInfo=info||null;
+  if(forceShow)updateDismissed=false;
+  const current=chrome.runtime.getManifest().version;
+  $('version').textContent=`v${current} · `;
+  if(info?.hasUpdate){
+    $('updateBanner').hidden=updateDismissed;
+    const heading=info.title && info.title!==`Phiên bản v${info.latestVersion}`?`Có bản mới v${info.latestVersion} — ${info.title}`:`Có bản mới v${info.latestVersion} (hiện tại v${current})`;
+    $('updateTitle').textContent=heading;
+    $('updateDate').textContent=formatUpdateDate(info.publishedAt);
+    $('updateNotes').textContent=info.notes||'Chưa có mô tả chi tiết cho bản cập nhật này trên GitHub.';
+    if(!updating)$('updateAsk').textContent='Bạn có cho phép tải xuống và tự cập nhật không?';
+    $('confirmUpdate').disabled=updating||Boolean(state?.busy);
+    $('dismissUpdate').disabled=updating;
+    $('updateStatus').textContent=`Có bản mới v${info.latestVersion}.`;
+  } else {
+    $('updateBanner').hidden=true;
+    $('updateFallback').hidden=true;
+    if(info?.latestVersion)$('updateStatus').textContent=`Đang dùng bản mới nhất (v${current}).`;
+  }
+}
 function matching(){try{return state?.loaded?.slug===parseSlug($('slug').value)&&state.loaded.tabId===Number($('courseTab').value);}catch{return false;}}
 function render(next=state){
   if(!next)return;state=next;const busy=state.busy||requesting;
@@ -15,7 +41,7 @@ function render(next=state){
   $('current').textContent=state.current||'';$('notice').textContent=state.message;
   $('log').textContent=state.logs?.join('\n')||'Chưa có tác vụ.';
   for(const el of document.querySelectorAll('input,select,#load,#allowAI,#saveKey,#deleteKey'))el.disabled=busy;
-  $('skipVideo').disabled=busy||!matching();$('doAssignments').disabled=busy||!matching();
+  $('skipVideo').disabled=busy||!matching();$('doAssignments').disabled=busy||!matching();$('perfectGraded').disabled=busy||!matching();
   $('stop').hidden=!state.busy;$('stop').disabled=!state.busy||state.phase==='stopping';
   const snapshot=state.loaded?.snapshot;
   const count=types=>pendingItems(snapshot.items,snapshot.progress,new Set(),new Set(types)).length;
@@ -50,17 +76,62 @@ $('deleteKey').addEventListener('click',async()=>{
 $('load').addEventListener('click',load);
 $('skipVideo').addEventListener('click',()=>command('start',{types:videoTypes}));
 $('doAssignments').addEventListener('click',()=>command('start',{types:assignmentTypes,maxAttempts:Number($('attempts').value),ai:{provider:$('provider').value,model:$('model').value,key:$('apiKey').value}}));
+$('perfectGraded').addEventListener('click',()=>command('start',{types:gradedAssessmentTypes,includeCompleted:true,targetGrade:1,maxAttempts:Math.max(Number($('attempts').value),10),ai:{provider:$('provider').value,model:$('model').value,key:$('apiKey').value}}));
 $('stop').addEventListener('click',()=>command('stop'));
 $('slug').addEventListener('input',()=>{render();if(!matching())$('notice').textContent='Bấm Tải để cập nhật khóa học.';});
 $('courseTab').addEventListener('change',()=>{try{$('slug').value=parseSlug($('courseTab').selectedOptions[0]?.dataset.url);}catch{$('slug').value='';}render();});
 $('provider').addEventListener('change',()=>{$('model').value=$('provider').value==='gemini'?'gemini-3.1-flash-lite':'sonar-pro';$('apiKey').value='';$('aiStatus').textContent='';restoreKey($('provider').value).catch(()=>{$('keyStatus').textContent='Không đọc được key đã lưu.';});savePrefs().catch(()=>{});});
 for(const id of ['model','attempts'])$(id).addEventListener('change',()=>savePrefs().catch(()=>{}));
 $('allowAI').addEventListener('click',async()=>{try{const yes=await chrome.permissions.request({origins:[providers[$('provider').value]]});$('aiStatus').textContent=yes?'Đã cho phép kết nối.':'Chưa cấp quyền AI.';}catch(e){$('aiStatus').textContent=e.message;}});
+$('downloadUpdate').addEventListener('click',()=>{
+  const url=updateInfo?.downloadUrl||updateInfo?.releaseUrl;
+  if(isTrustedUpdateUrl(url))chrome.tabs.create({url}).catch(()=>{});
+});
+$('dismissUpdate').addEventListener('click',()=>{updateDismissed=true;$('updateBanner').hidden=true;});
+$('copyExtId').addEventListener('click',async()=>{
+  try{await navigator.clipboard.writeText(chrome.runtime.id);$('updateAsk').textContent=`Đã copy Extension ID: ${chrome.runtime.id}`;}
+  catch{$('updateAsk').textContent=`Extension ID: ${chrome.runtime.id}`;}
+});
+$('confirmUpdate').addEventListener('click',async()=>{
+  if(updating)return;
+  updating=true;
+  $('confirmUpdate').disabled=true;$('dismissUpdate').disabled=true;$('updateFallback').hidden=true;
+  $('updateAsk').textContent=`Đang tải xuống và cập nhật lên v${updateInfo?.latestVersion||''}…`;
+  try{
+    const res=await sendRaw('applyUpdate');
+    if(res.needsSetup){
+      $('updateAsk').textContent=`Chưa kích hoạt tự cập nhật trên Windows. Chạy setup-autoupdate.bat 1 lần (ID: ${res.extensionId||chrome.runtime.id}) rồi bấm lại, hoặc tải ZIP thủ công.`;
+      $('updateFallback').hidden=false;
+      $('updateStatus').textContent=res.error;
+    } else if(res.updated){
+      $('updateAsk').textContent=`Đã cập nhật lên v${res.latestVersion}! Đang tự nạp lại extension…`;
+      $('updateStatus').textContent=res.message||'Đã cập nhật xong.';
+    } else {
+      $('updateAsk').textContent=res.message||'Đang dùng phiên bản mới nhất.';
+      $('updateStatus').textContent=res.message||'Đang dùng phiên bản mới nhất.';
+    }
+  } catch(e){
+    $('updateAsk').textContent=`Lỗi cập nhật: ${e.message}`;
+    $('updateFallback').hidden=false;
+    $('updateStatus').textContent=e.message;
+  } finally{
+    updating=false;
+    $('confirmUpdate').disabled=Boolean(state?.busy);
+    $('dismissUpdate').disabled=false;
+  }
+});
+$('checkUpdate').addEventListener('click',async()=>{
+  $('checkUpdate').disabled=true;
+  $('updateStatus').textContent='Đang kiểm tra bản mới trên GitHub…';
+  try{const res=await sendRaw('checkUpdate',{force:true});renderUpdate(res.update,true);}
+  catch(e){$('updateStatus').textContent=e.message;}
+  finally{$('checkUpdate').disabled=false;}
+});
 chrome.storage.onChanged.addListener((changes,area)=>{if(initialized&&area==='session'&&changes.jobState?.newValue)render(changes.jobState.newValue);});
 async function init(){
   await chrome.storage.local.setAccessLevel({accessLevel:'TRUSTED_CONTEXTS'});
   const prefs=(await chrome.storage.local.get('popupPrefs')).popupPrefs;
-  if(prefs){if(providers[prefs.provider])$('provider').value=prefs.provider;if(prefs.model)$('model').value=prefs.model;if(['1','2','3'].includes(prefs.attempts))$('attempts').value=prefs.attempts;}
+  if(prefs){if(providers[prefs.provider])$('provider').value=prefs.provider;if(prefs.model)$('model').value=prefs.model;if(['1','2','3','5','10'].includes(prefs.attempts))$('attempts').value=prefs.attempts;}
   await restoreKey($('provider').value);
   state=await send('state');
   const tabs=await chrome.tabs.query({url:'https://www.coursera.org/*'});
@@ -73,6 +144,8 @@ async function init(){
   else{try{$('slug').value=parseSlug($('courseTab').selectedOptions[0]?.dataset.url||'');}catch{$('slug').value=state.loaded?.slug||'';}}
   // Fetch once more after async UI initialization, so no state transition is missed.
   state=await send('state');initialized=true;render(state);
+  renderUpdate(updateInfo);
+  sendRaw('checkUpdate',{force:false}).then(res=>renderUpdate(res.update)).catch(()=>{});
   if(!state.busy&&!matching()&&$('slug').value&&tabs.length)await load();
   else if(!tabs.length)$('notice').textContent='Mở khóa học tại www.coursera.org rồi mở lại popup.';
 }

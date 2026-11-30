@@ -35,3 +35,29 @@ test('restoring an interrupted worker never automatically repeats submissions',(
   assert.equal(job.state.busy,false);assert.equal(job.state.phase,'interrupted');
   assert.equal(job.state.loaded,null);assert.deepEqual(writes,[]);
 });
+test('JobController supports perfect 100% mode across already-completed staffGraded items',async()=>{
+  const queried=[];
+  const transport=()=>({
+    api:async(path)=>{
+      if(path==='adminUserPermissions.v1')return {elements:[{id:'1'}]};
+      if(path==='onDemandCourseMaterials.v2/')return {elements:[{id:'c'}],linked:{'onDemandCourseMaterialItems.v2':[
+        {id:'g-perfect',name:'Quiz A',contentSummary:{typeName:'staffGraded'}},
+        {id:'g-locked',name:'Quiz B',contentSummary:{typeName:'staffGraded'}},
+        {id:'u-skip',name:'Practice',contentSummary:{typeName:'ungradedAssignment'}}
+      ]}};
+      if(path.startsWith('onDemandCoursesProgress'))return {elements:[{items:{'g-perfect':{progressState:'Completed'},'g-locked':{progressState:'Completed'}}}]};
+      throw new Error('Unexpected api '+path);
+    },
+    graphql:async(op,q,vars)=>{
+      queried.push([op,vars.itemId]);
+      if(vars.itemId==='g-perfect')return {SubmissionState:{queryState:{allowedAction:'START_NEW_ATTEMPT',outcome:{isPassed:true,earnedGrade:1},feedback:{feedbackId:'f1',outcome:{latestScore:10,highestScore:10,maxScore:10}}}}};
+      return {SubmissionState:{queryState:{allowedAction:'VIEW_FEEDBACK',outcome:{isPassed:true,earnedGrade:0.8},feedback:{feedbackId:'f2',outcome:{latestScore:8,highestScore:8,maxScore:10}},attempts:{rateLimiterConfig:{attemptsRemainingIncreasesAt:'2026-12-01T08:00:00Z'}}}}};
+    }
+  });
+  const job=new JobController({transport,wait:async()=>{}});
+  await job.load({tabId:1,slug:'test'});
+  await job.start({types:['staffGraded'],includeCompleted:true,targetGrade:1,maxAttempts:10,ai:{provider:'gemini',model:'gemini-3.1-flash-lite',key:'k'}});
+  assert.deepEqual(queried,[['QueryState','g-perfect'],['QueryState','g-locked']]);
+  assert.equal(job.state.phase,'done');
+  assert.match(job.state.message,/2 bài chấm điểm.*100%.*1/);
+});

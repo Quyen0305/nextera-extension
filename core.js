@@ -1,4 +1,8 @@
 // Adapted from Skipera 1.1.0 (MIT). See LICENSE.skipera.
+export const videoTypes = ['lecture', 'supplement'];
+export const peerTypes = ['phasedPeer', 'gradedPeer', 'closedPeer', 'peer'];
+export const gradedAssessmentTypes = ['staffGraded'];
+export const assignmentTypes = ['ungradedAssignment', 'staffGraded', 'discussionPrompt', ...peerTypes];
 export function parseSlug(value) {
   let slug = String(value).trim();
   if (/^https?:/i.test(slug)) {
@@ -13,7 +17,9 @@ export function extractCourse(data) {
   const courseId = data?.elements?.[0]?.id;
   const items = data?.linked?.['onDemandCourseMaterialItems.v2'];
   if (!courseId || !Array.isArray(items)) throw new Error('Không đọc được khóa học. Kiểm tra đăng ký học hoặc API Coursera đã thay đổi.');
-  return {courseId, items};
+  const modules = data?.linked?.['onDemandCourseMaterialModules.v1'] || [];
+  const lessons = data?.linked?.['onDemandCourseMaterialLessons.v1'] || [];
+  return {courseId, items, modules, lessons};
 }
 export function completedIds(progress) {
   const items = progress?.elements?.[0]?.items;
@@ -23,9 +29,9 @@ export function completedIds(progress) {
 export function itemLocked(item) {
   return item?.isLocked===true || item?.lockedStatus==='LOCKED';
 }
-export function pendingItems(items, progress, attempted=new Set(), types=new Set()) {
+export function pendingItems(items, progress, attempted=new Set(), types=new Set(), includeCompleted=false) {
   const done=completedIds(progress);
-  return items.filter(i=>!done.has(i.id) && !itemLocked(i) && !attempted.has(i.id) && types.has(i.contentSummary?.typeName));
+  return items.filter(i=>(includeCompleted || !done.has(i.id)) && !itemLocked(i) && !attempted.has(i.id) && types.has(i.contentSummary?.typeName));
 }
 export function lockedItems(items, progress, attempted=new Set(), types=new Set()) {
   const done=completedIds(progress);
@@ -33,7 +39,8 @@ export function lockedItems(items, progress, attempted=new Set(), types=new Set(
 }
 export const answerTypes = {
   MULTIPLE_CHOICE:['multipleChoiceResponse','chosen'], CHECKBOX:['checkboxResponse','chosen'],
-  CHECKBOX_REFLECT:['checkboxReflectResponse','chosen'], TEXT_REFLECT:['textReflectResponse','answer'], TEXT_EXACT_MATCH:['textExactMatchResponse','answer']
+  CHECKBOX_REFLECT:['checkboxReflectResponse','chosen'], TEXT_REFLECT:['textReflectResponse','answer'], TEXT_EXACT_MATCH:['textExactMatchResponse','answer'],
+  NUMERIC:['numericResponse','answer']
 };
 export function formatAnswers(questions, result) {
   if (!Array.isArray(result?.responses)) throw new Error('AI không trả về danh sách đáp án.');
@@ -51,6 +58,10 @@ export function formatAnswers(questions, result) {
     if(keys[1]==='chosen') {
       if(!Array.isArray(a.chosen) || !a.chosen.length || new Set(a.chosen).size!==a.chosen.length || a.chosen.some(id=>!q.options.some(o=>o.option_id===id)) || (q.type==='MULTIPLE_CHOICE' && a.chosen.length!==1)) throw new Error('AI chọn đáp án không hợp lệ.');
       value=q.type==='MULTIPLE_CHOICE'?a.chosen[0]:a.chosen;
+    } else if(q.type==='NUMERIC') {
+      const raw=typeof a.answer==='number'?(Number.isFinite(a.answer)?String(a.answer):''):typeof a.answer==='string'?a.answer.trim():'';
+      if(!/^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/.test(raw) || !Number.isFinite(Number(raw))) throw new Error('AI trả về đáp án số không hợp lệ.');
+      value=raw.replace(/^\+/,'');
     } else {
       if(typeof a.answer!=='string' || !a.answer.trim()) throw new Error('AI trả về câu trả lời trống.');
       value=a.answer.trim();
@@ -97,7 +108,7 @@ export async function processBasicItem(item, ctx) {
     default: throw new Error('Loại mục chưa hỗ trợ.');
   }
 }
-export async function runCourse({scan,process,types,signal,onUpdate=()=>{},sleep=ms=>new Promise(r=>setTimeout(r,ms)),waitForUnlockMs=0,unlockPollMs=1000}) {
+export async function runCourse({scan,process,types,signal,onUpdate=()=>{},sleep=ms=>new Promise(r=>setTimeout(r,ms)),waitForUnlockMs=0,unlockPollMs=1000,includeCompleted=false}) {
   const attempted=new Set(),failed=new Set();
   let waitedForUnlockMs=0;
   while(true) {
@@ -105,9 +116,9 @@ export async function runCourse({scan,process,types,signal,onUpdate=()=>{},sleep
     const snapshot=await scan();
     const done=completedIds(snapshot.progress);
     const completed=snapshot.items.filter(i=>done.has(i.id)).length;
-    const stats={completed,total:snapshot.items.length,failed:failed.size,pending:snapshot.items.length-completed};
+    const stats={completed,total:snapshot.items.length,failed:failed.size,pending:snapshot.items.length-completed,processed:attempted.size};
     onUpdate({stats,snapshot});
-    const pending=pendingItems(snapshot.items,snapshot.progress,attempted,types);
+    const pending=pendingItems(snapshot.items,snapshot.progress,attempted,types,includeCompleted);
     if(!pending.length) {
       const locked=lockedItems(snapshot.items,snapshot.progress,attempted,types);
       if(locked.length && waitedForUnlockMs<waitForUnlockMs) {

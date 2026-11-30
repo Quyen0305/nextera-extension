@@ -1,14 +1,14 @@
-# Skipera Coursera
+# Nextera
 
-Tiện ích Chrome/Edge sử dụng Manifest V3, chuyển đổi từ [Skipera](https://github.com/serv0id/skipera) 1.1.0 sang JavaScript. Tiện ích điều khiển tác vụ Coursera qua popup và service worker, sử dụng phiên đăng nhập trong trình duyệt. Không cần Python, máy chủ riêng hoặc bước build.
+Tiện ích Chrome/Edge sử dụng Manifest V3 cho Coursera (phát triển từ [Skipera](https://github.com/serv0id/skipera) 1.1.0 theo giấy phép MIT). Tiện ích điều khiển tác vụ Coursera qua popup và service worker, sử dụng phiên đăng nhập trong trình duyệt. Không cần Python, máy chủ riêng hoặc bước build.
 
-Phiên bản hiện tại: **1.3.0**. Đây là dự án độc lập, không liên kết chính thức với Coursera.
+Phiên bản hiện tại: **1.4.0**. Đây là dự án độc lập, không liên kết chính thức với Coursera.
 
 ## Video hướng dẫn
 
-Video hướng dẫn cài đặt và sử dụng Skipera Coursera, dài **5 phút 23 giây**. Bấm vào ảnh hoặc liên kết bên dưới để xem.
+Video hướng dẫn cài đặt và sử dụng Nextera, dài **5 phút 23 giây**. Bấm vào ảnh hoặc liên kết bên dưới để xem.
 
-[![Xem video hướng dẫn Skipera Coursera](docs/skipera-demo.jpg)](docs/skipera-demo.mp4)
+[![Xem video hướng dẫn Nextera](docs/skipera-demo.jpg)](docs/skipera-demo.mp4)
 
 **[▶ Xem video hướng dẫn](docs/skipera-demo.mp4)**
 
@@ -16,8 +16,9 @@ Video hướng dẫn cài đặt và sử dụng Skipera Coursera, dài **5 phú
 
 | Thao tác | Phạm vi xử lý | Yêu cầu AI |
 | --- | --- | --- |
-| **Skip video** | Video bài giảng có loại `lecture` | Không |
-| **Làm bài tập** | Các mục `ungradedAssignment` và `staffGraded` có dạng câu hỏi được hỗ trợ | Gemini hoặc Perplexity |
+| **Skip video** | Video bài giảng (`lecture`) và bài đọc/slide (`supplement`) | Không |
+| **Làm bài tập** | Các mục `ungradedAssignment`, `staffGraded` (dạng câu hỏi hỗ trợ, mục tiêu 80%), thảo luận `discussionPrompt` (gửi `"me"`, không gọi AI) và bài tập đồng đẳng `phasedPeer`/`gradedPeer`/`closedPeer`/`peer` (nộp bài + đánh giá bạn học) | Gemini hoặc Perplexity (cho quiz và bài đồng đẳng dạng văn bản) |
+| **Làm 10 điểm (bài chấm điểm)** | Quét toàn bộ mục `staffGraded` chưa khóa (kể cả bài đã qua dưới 100%), bỏ qua bài đã 100% và làm lại cho đến khi đạt 100% hoặc hết lượt Coursera cho phép | Gemini hoặc Perplexity |
 | **Dừng tác vụ** | Ngăn các bước tiếp theo của tác vụ đang chạy | Không |
 
 Popup tự nhận khóa học từ URL dạng `https://www.coursera.org/learn/<slug>/...`. Khi có nhiều tab, có thể chọn lại tại **Tùy chọn → Tab Coursera**. API key được lưu riêng theo nhà cung cấp khi người dùng bấm **Lưu API key**.
@@ -39,8 +40,8 @@ Popup tự nhận khóa học từ URL dạng `https://www.coursera.org/learn/<s
 Clone repository bằng tài khoản có quyền truy cập:
 
 ```bash
-git clone https://github.com/Quyen0305/skipera-coursera-extension.git
-cd skipera-coursera-extension
+git clone https://github.com/Quyen0305/nextera-extension.git
+cd nextera-extension
 ```
 
 Hoặc dùng **Code → Download ZIP** trên GitHub và giải nén vào một thư mục cố định.
@@ -51,18 +52,22 @@ Hoặc dùng **Code → Download ZIP** trên GitHub và giải nén vào một t
 2. Bật **Developer mode / Chế độ nhà phát triển**.
 3. Chọn **Load unpacked / Tải tiện ích đã giải nén**.
 4. Chọn thư mục chứa trực tiếp [manifest.json](manifest.json).
-5. Ghim **Skipera Coursera** trên thanh công cụ nếu cần.
+5. Ghim **Nextera** trên thanh công cụ nếu cần.
 
 Không cần chạy `npm install` hoặc build trước khi nạp. Giữ nguyên thư mục nguồn sau khi cài.
 
 ### Cập nhật
 
-Dừng tác vụ hiện tại trước khi cập nhật. Với bản clone từ GitHub, chạy `git pull --ff-only` trong thư mục repository. Với bản ZIP, thay mã nguồn trong thư mục đã cài bằng bản mới. Sau đó bấm **Reload / Tải lại** trên trang quản lý extension.
+Extension tự động kiểm tra bản mới từ `https://github.com/Quyen0305/nextera-extension` mỗi 6 giờ và khi bấm **Kiểm tra cập nhật** trong **Tùy chọn** (không cần cấp thêm quyền mạng). Khi có bản mới, popup hiện số phiên bản mới, thông tin chi tiết bản cập nhật (nội dung Release hoặc commit mới nhất) và hỏi **Cho phép cập nhật** / **Để sau**.
+
+- **Tự tải và tự cập nhật ngay trong popup (bản Load unpacked trên Windows):** chạy tệp [setup-autoupdate.bat](setup-autoupdate.bat) **đúng 1 lần đầu** (không cần quyền Admin) để đăng ký cầu nối Chrome/Edge Native Messaging (`com.nextera.updater`). Từ đó về sau, khi bấm **Cho phép cập nhật**, extension tự tải bản mới, ghi đè tệp và tự `chrome.runtime.reload()` ngay lập tức (dữ liệu API key trong Chrome được giữ nguyên). Có thể gỡ cầu nối bất cứ lúc nào bằng `powershell -File setup-autoupdate.ps1 -Uninstall`.
+- **Cập nhật thủ công (không cần cài cầu nối):** chạy [update.bat](update.bat) trong thư mục extension hoặc bấm **Tải ZIP thủ công** rồi bấm **Reload / Tải lại** trong `chrome://extensions`.
+- **Nếu cài từ Chrome Web Store / Edge Add-ons:** trình duyệt tự tải ngầm và service worker tự nạp lại ngay khi rảnh (`chrome.runtime.onUpdateAvailable`).
 
 ## Sử dụng
 
 1. Đăng nhập Coursera và mở trang khóa học.
-2. Bấm biểu tượng **Skipera**. Popup nhận URL và tải thông tin khóa học khi cần.
+2. Bấm biểu tượng **Nextera**. Popup nhận URL và tải thông tin khóa học khi cần.
 3. Kiểm tra slug. Nếu thay URL hoặc tab, bấm **Tải** để cập nhật dữ liệu.
 4. Chọn **Skip video** hoặc **Làm bài tập**. Mỗi thời điểm chỉ chạy một tác vụ.
 5. Có thể đóng popup; tác vụ tiếp tục trong service worker. Mở lại popup để xem tiến độ, nhật ký hoặc bấm **Dừng tác vụ**.
@@ -84,13 +89,13 @@ Tên model có thể chỉnh sửa. Các giá trị mặc định là cấu hìn
 
 ### Lượt nộp bài
 
-**Lượt / bài** giới hạn số lần nộp cho mỗi bài tập trong một lần chạy: mặc định **1**, tối đa **3**. Khi điểm dưới mục tiêu **80%**, phần xử lý có thể dùng phản hồi chấm điểm để thực hiện lượt tiếp theo, nếu Coursera cho phép.
+**Lượt / bài** giới hạn số lần nộp cho mỗi bài tập trong một lần chạy: **1**, **2**, **3** (mặc định), **5** hoặc **10**. Khi điểm dưới mục tiêu (**80%** với **Làm bài tập**, **100%** với **Làm 10 điểm**), phần xử lý dùng phản hồi chấm điểm để thực hiện lượt tiếp theo nếu Coursera cho phép. Chức năng **Làm 10 điểm (bài chấm điểm)** chạy tối đa 10 lượt mỗi bài (hoặc dừng sớm khi Coursera hết lượt/khóa thời gian chờ).
 
 Giới hạn này không cấp thêm lượt của Coursera. Nếu không còn lượt, dạng câu hỏi chưa hỗ trợ hoặc chưa có phản hồi chấm điểm hợp lệ sau khi nộp, extension dừng xử lý bài đó. Mục tiêu 80% không phải cam kết điểm số hoặc điều kiện đạt của mọi khóa học.
 
 ### Dạng câu hỏi hỗ trợ
 
-`MULTIPLE_CHOICE`, `CHECKBOX`, `CHECKBOX_REFLECT`, `TEXT_REFLECT`, `TEXT_EXACT_MATCH`.
+`MULTIPLE_CHOICE`, `CHECKBOX`, `CHECKBOX_REFLECT`, `TEXT_REFLECT`, `TEXT_EXACT_MATCH`, `NUMERIC`.
 
 Đáp án AI được kiểm tra ID câu hỏi, lựa chọn hợp lệ, số lựa chọn và nội dung bắt buộc trước khi lưu. Phần xử lý không nộp đáp án trống để thay thế một dạng câu hỏi chưa hỗ trợ.
 
@@ -125,13 +130,16 @@ Worker gọi API duy trì hoạt động mỗi 20 giây trong thời gian tác v
 | [job.js](job.js) | Điều phối tải, chạy và dừng tác vụ |
 | [core.js](core.js) | Chuẩn hóa slug, lọc tiến độ, xác thực đáp án và tác vụ cơ bản |
 | [transport.js](transport.js) | Giao tiếp REST/GraphQL với tab Coursera |
-| [assessment.js](assessment.js) | Đọc câu hỏi, lưu bản nháp, nộp bài và đọc phản hồi |
+| [assessment.js](assessment.js) | Đọc câu hỏi, lưu bản nháp, nộp bài, đọc phản hồi và thảo luận |
+| [peer.js](peer.js) | Đọc cấu trúc, nộp bài tập đồng đẳng (`phasedPeer`/`peer`) và đánh giá bạn học |
+| [study.js](study.js) | Đọc phụ đề video và nội dung bài đọc cùng module làm ngữ cảnh AI |
+| [updater.js](updater.js), [update.ps1](update.ps1), [native-host.ps1](native-host.ps1), [setup-autoupdate.bat](setup-autoupdate.bat) | Kiểm tra phiên bản/changelog từ GitHub, xác nhận và tự cập nhật qua Native Messaging |
 | [llm.js](llm.js) | Client Gemini và Perplexity |
 | [queries.js](queries.js), [materials.js](materials.js) | Truy vấn GraphQL và tham số nội dung khóa học |
 | [tests/](tests/) | Kiểm thử bằng `node:test` |
 | [VERIFICATION.md](VERIFICATION.md) | Môi trường, kết quả và giới hạn kiểm chứng |
 
-Mã còn giữ các hàm xử lý bài đọc, Coach, widget/LTI và thảo luận từ bản chuyển đổi trước. Hai nút trong giao diện hiện tại không gọi những loại tác vụ này.
+Mã còn giữ các hàm xử lý Coach và widget/LTI từ bản chuyển đổi trước; hai nút trong giao diện hiện tại chưa gọi những loại tác vụ này.
 
 ## Quyền và lưu trữ dữ liệu
 
@@ -169,7 +177,7 @@ Mã nguồn dùng ES modules, không có dependency npm được khai báo và k
 npm test
 ```
 
-Lệnh trên chạy `node --test tests/*.test.js`. Bộ kiểm thử hiện có **21 ca**; kết quả đã ghi nhận cho bản 1.3.0 là 21 đạt, 0 lỗi trên Node.js 24.18.0.
+Lệnh trên chạy `node --test tests/*.test.js`. Bộ kiểm thử hiện có **65 ca** (bao gồm kiểm thử bài tập đồng đẳng, chế độ 10 điểm, đọc phụ đề/bài đọc, giải mã câu nhiều lựa chọn và cập nhật Native Messaging) trên Node.js 24.18.0.
 
 Phạm vi gồm lọc nội dung, xác thực đáp án, thứ tự sự kiện video, dừng tác vụ, chống chạy trùng, lỗi HTTP/GraphQL và định dạng yêu cầu AI. Kiểm tra giao diện/lưu key dùng Chromium với dữ liệu giả lập; các script trình duyệt của đợt kiểm tra đó chưa được đóng gói trong repository và không chạy bằng `npm test`.
 

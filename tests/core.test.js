@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {parseSlug, extractCourse, pendingItems, formatAnswers, runCourse, processBasicItem} from '../core.js';
+import {parseSlug, extractCourse, pendingItems, formatAnswers, runCourse, processBasicItem, videoTypes, assignmentTypes, peerTypes, gradedAssessmentTypes} from '../core.js';
 
 test('only accepts a slug or an actual Coursera course URL', () => {
   assert.equal(parseSlug(' https://www.coursera.org/learn/test-course/home/module/1 '), 'test-course');
@@ -25,6 +25,28 @@ test('model output cannot submit missing, unknown or duplicate answers', () => {
   const q = [{id:'p~q',type:'MULTIPLE_CHOICE',options:[{option_id:'a'},{option_id:'b'}]}];
   assert.deepEqual(formatAnswers(q, {responses:[{question_id:'q',chosen:['b']}]}), [{questionId:'p~q',questionType:'MULTIPLE_CHOICE',questionResponse:{multipleChoiceResponse:{chosen:'b'}}}]);
   for (const responses of [[],[{question_id:'q',chosen:['x']}],[{question_id:'q',chosen:['a','b']}],[{question_id:'q',chosen:['a']},{question_id:'q',chosen:['b']}]]) assert.throws(()=>formatAnswers(q,{responses}));
+});
+test('numeric answers accept plain numbers as strings or JSON numbers and preserve formatting', () => {
+  const q = [{id:'p~n',type:'NUMERIC',options:[]}];
+  const cases = [
+    ['42', '42'],
+    [' -3.14 ', '-3.14'],
+    ['0.50', '0.50'],
+    ['.5', '.5'],
+    ['1e-5', '1e-5'],
+    [0, '0'],
+    [-2.5, '-2.5'],
+    ['+2.5', '2.5']
+  ];
+  for (const [input, expected] of cases) {
+    assert.deepEqual(formatAnswers(q, {responses:[{question_id:'n',answer:input}]}), [{questionId:'p~n',questionType:'NUMERIC',questionResponse:{numericResponse:{answer:expected}}}]);
+  }
+});
+test('numeric answers reject non-numeric, formatted, or non-finite values', () => {
+  const q = [{id:'p~n',type:'NUMERIC',options:[]}];
+  for (const bad of ['', '   ', '42 km', '1,000', '50%', 'NaN', 'Infinity', '0x10', '1e500', NaN, Infinity, -Infinity, null, undefined, true, []]) {
+    assert.throws(() => formatAnswers(q, {responses:[{question_id:'n',answer:bad}]}), /đáp án số không hợp lệ/);
+  }
 });
 test('lecture failure propagates instead of claiming successful completion', async () => {
   const api = async path => { if (path.startsWith('onDemandLecture')) return {elements:[{disableSkippingForward:false}],linked:{'onDemandVideos.v1':[{id:'v'}]}}; throw new Error('HTTP 403'); };
@@ -70,4 +92,33 @@ test('runner waits for a short lock and processes the item after unlock', async 
   assert.deepEqual(processed,['a']);
   assert.equal(result.completed,1);
   assert.deepEqual(sleeps,[1000,1000]);
+});
+test('assignmentTypes includes discussionPrompt and peerTypes alongside assessments and videoTypes includes supplements', () => {
+  assert.deepEqual(videoTypes, ['lecture', 'supplement']);
+  assert.deepEqual(peerTypes, ['phasedPeer', 'gradedPeer', 'closedPeer', 'peer']);
+  assert.deepEqual(gradedAssessmentTypes, ['staffGraded']);
+  assert.deepEqual(assignmentTypes, ['ungradedAssignment', 'staffGraded', 'discussionPrompt', 'phasedPeer', 'gradedPeer', 'closedPeer', 'peer']);
+});
+test('pendingItems and runCourse include completed items once when includeCompleted is true', async () => {
+  const items = [
+    {id:'g1',contentSummary:{typeName:'staffGraded'}},
+    {id:'g2',contentSummary:{typeName:'staffGraded'}},
+    {id:'g3',isLocked:true,contentSummary:{typeName:'staffGraded'}},
+    {id:'u1',contentSummary:{typeName:'ungradedAssignment'}}
+  ];
+  const progress = {elements:[{items:{g1:{progressState:'Completed'}, u1:{progressState:'Completed'}}}]};
+  assert.deepEqual(pendingItems(items, progress, new Set(), new Set(gradedAssessmentTypes), false).map(x=>x.id), ['g2']);
+  assert.deepEqual(pendingItems(items, progress, new Set(), new Set(gradedAssessmentTypes), true).map(x=>x.id), ['g1','g2']);
+  assert.deepEqual(pendingItems(items, progress, new Set(['g1']), new Set(gradedAssessmentTypes), true).map(x=>x.id), ['g2']);
+
+  const visited = [];
+  const stats = await runCourse({
+    scan: async () => ({items, progress}),
+    types: new Set(gradedAssessmentTypes),
+    includeCompleted: true,
+    process: async item => { visited.push(item.id); }
+  });
+  assert.deepEqual(visited, ['g1', 'g2']);
+  assert.equal(stats.processed, 2);
+  assert.equal(stats.failed, 0);
 });

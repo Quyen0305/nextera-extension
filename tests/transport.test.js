@@ -11,3 +11,12 @@ test('GraphQL errors in an HTTP 200 response are failures',()=>{
   assert.throws(()=>decodeResponse({ok:true,status:200,data:{errors:[{message:'Denied'}]}}), /Denied/);
   assert.deepEqual(decodeResponse({ok:true,status:204,data:null}),null);
 });
+test('decodeResponse preserves timedOut flag from pageRequest timeouts',()=>{
+  assert.throws(
+    ()=>decodeResponse({ok:false,status:0,timedOut:true,error:'Yêu cầu quá 60 giây; trạng thái chưa xác định. Hãy tải lại tiến độ.'}),
+    e=>e.fatal===true && e.status===0 && e.timedOut===true && /60 giây/.test(e.message)
+  );
+});
+test('decodeResponse returns plain text unchanged when responseType is text',()=>{
+  assert.equal(decodeResponse({ok:true,status:200,data:'Plain subtitle text\nLine 2'}),'Plain subtitle text\nLine 2');
+});
