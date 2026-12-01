@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Nextera",
-  "version": "1.4.0",
+  "version": "1.4.1",
   "description": "Nextera: tiện ích quản lý và hỗ trợ hoàn thành tác vụ Coursera trực tiếp trong trình duyệt.",
   "minimum_chrome_version": "120",
   "permissions": [
@@ -15,6 +15,9 @@
   ],
   "optional_host_permissions": [
     "https://generativelanguage.googleapis.com/*",
+    "https://api.groq.com/*",
+    "https://api.cerebras.ai/*",
+    "https://openrouter.ai/*",
     "https://api.perplexity.ai/*"
   ],
   "action": {

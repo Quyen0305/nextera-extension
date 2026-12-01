@@ -1,5 +1,5 @@
 import {parseSlug,pendingItems,videoTypes,assignmentTypes,gradedAssessmentTypes} from './core.js';
-import {providers} from './llm.js';
+import {providers,providerConfigs} from './llm.js';
 import {isTrustedUpdateUrl} from './updater.js';
 const $=id=>document.getElementById(id);
 let state=null,updateInfo=null,updateDismissed=false,updating=false,requesting=false,initialized=false;
@@ -80,7 +80,21 @@ $('perfectGraded').addEventListener('click',()=>command('start',{types:gradedAss
 $('stop').addEventListener('click',()=>command('stop'));
 $('slug').addEventListener('input',()=>{render();if(!matching())$('notice').textContent='Bấm Tải để cập nhật khóa học.';});
 $('courseTab').addEventListener('change',()=>{try{$('slug').value=parseSlug($('courseTab').selectedOptions[0]?.dataset.url);}catch{$('slug').value='';}render();});
-$('provider').addEventListener('change',()=>{$('model').value=$('provider').value==='gemini'?'gemini-3.1-flash-lite':'sonar-pro';$('apiKey').value='';$('aiStatus').textContent='';restoreKey($('provider').value).catch(()=>{$('keyStatus').textContent='Không đọc được key đã lưu.';});savePrefs().catch(()=>{});});
+async function syncProviderUi(provider){
+  $('providerHint').textContent=providerConfigs[provider]?.hint||'';
+  try{
+    const has=await chrome.permissions.contains({origins:[providers[provider]]});
+    if($('provider').value===provider)$('aiStatus').textContent=has?'Đã cấp quyền kết nối cho nhà cung cấp này.':'Chưa cấp quyền AI cho nhà cung cấp này.';
+  }catch{}
+}
+$('provider').addEventListener('change',()=>{
+  const p=$('provider').value;
+  $('model').value=providerConfigs[p]?.defaultModel||'';
+  $('apiKey').value='';$('aiStatus').textContent='';
+  syncProviderUi(p).catch(()=>{});
+  restoreKey(p).catch(()=>{$('keyStatus').textContent='Không đọc được key đã lưu.';});
+  savePrefs().catch(()=>{});
+});
 for(const id of ['model','attempts'])$(id).addEventListener('change',()=>savePrefs().catch(()=>{}));
 $('allowAI').addEventListener('click',async()=>{try{const yes=await chrome.permissions.request({origins:[providers[$('provider').value]]});$('aiStatus').textContent=yes?'Đã cho phép kết nối.':'Chưa cấp quyền AI.';}catch(e){$('aiStatus').textContent=e.message;}});
 $('downloadUpdate').addEventListener('click',()=>{
@@ -132,7 +146,7 @@ async function init(){
   await chrome.storage.local.setAccessLevel({accessLevel:'TRUSTED_CONTEXTS'});
   const prefs=(await chrome.storage.local.get('popupPrefs')).popupPrefs;
   if(prefs){if(providers[prefs.provider])$('provider').value=prefs.provider;if(prefs.model)$('model').value=prefs.model;if(['1','2','3','5','10'].includes(prefs.attempts))$('attempts').value=prefs.attempts;}
-  await restoreKey($('provider').value);
+  await Promise.all([restoreKey($('provider').value),syncProviderUi($('provider').value)]);
   state=await send('state');
   const tabs=await chrome.tabs.query({url:'https://www.coursera.org/*'});
   const active=(await chrome.tabs.query({active:true,currentWindow:true}))[0];

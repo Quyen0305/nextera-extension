@@ -1,11 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
+import fs from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const HOST_BAT = path.join(ROOT, 'native-host.bat');
+const MANIFEST_VERSION = JSON.parse(fs.readFileSync(path.join(ROOT, 'manifest.json'), 'utf8')).version;
 
 function callNativeHost(payload) {
   return new Promise((resolve, reject) => {
@@ -38,7 +40,7 @@ test('native-host.bat speaks strict 4-byte length-prefixed Chrome Native Messagi
   assert.equal(ping.code, 0);
   assert.equal(ping.data.ok, true);
   assert.equal(ping.data.host, 'com.nextera.updater');
-  assert.equal(ping.data.version, '1.4.0');
+  assert.equal(ping.data.version, MANIFEST_VERSION);
 
   const bad = await callNativeHost({action:'rm_rf'});
   assert.equal(bad.code, 0);
