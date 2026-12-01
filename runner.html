@@ -7,15 +7,16 @@
 <p id="updateNotes" class="hint"></p>
 <p id="updateAsk" class="update-ask">Bạn có cho phép tải xuống và tự cập nhật không?</p>
 <div class="actions update-actions"><button id="confirmUpdate" class="update-btn">Cho phép cập nhật</button><button id="dismissUpdate" class="update-cancel">Để sau</button></div>
-<div id="updateFallback" class="actions update-actions" hidden><button id="copyExtId" class="update-cancel">Copy Extension ID</button><button id="downloadUpdate" class="update-cancel">Tải ZIP thủ công</button></div>
+<div id="updateFallback" class="actions update-actions" hidden><button id="openExtPage" class="update-cancel">Mở vị trí tiện ích</button><button id="downloadUpdate" class="update-cancel">Tải ZIP thủ công</button></div>
 </section>
 <label for="slug">Khóa học Coursera</label>
 <div class="row"><input id="slug" placeholder="Mở khóa học hoặc nhập URL" autocomplete="off"><button id="load" title="Tải lại khóa học">Tải</button></div>
-<section class="progress-box"><div class="row"><span>Đã hoàn tất</span><strong><span id="completed">—</span> / <span id="total">—</span></strong></div><progress id="progress" value="0" max="1" aria-label="Tiến độ"></progress><p id="current"></p></section>
+<section class="progress-box"><div class="row"><span id="progressLabel">Đã hoàn tất</span><strong><span id="completed">—</span> / <span id="total">—</span></strong></div><progress id="progress" value="0" max="1" aria-label="Tiến độ"></progress><p id="current"></p></section>
 <div class="actions"><button id="skipVideo" class="primary" disabled>Skip video</button><button id="doAssignments" class="assignment" disabled>Làm bài tập</button></div>
 <button id="perfectGraded" class="full perfect" disabled>Làm 10 điểm (bài chấm điểm)</button>
 <button id="stop" class="full" hidden disabled>Dừng tác vụ</button>
 <p id="notice" role="status">Đang nhận khóa học…</p>
+<details id="missingBox" hidden><summary>Mục còn thiếu <span id="missingCount" class="summary-meta"></span></summary><ul id="missingList" class="missing-list"></ul></details>
 <details id="options"><summary>Tùy chọn</summary>
 <label for="courseTab">Tab Coursera</label><select id="courseTab"></select>
 <p class="hint">Skip video xử lý cả video và reading/tài liệu học. Làm bài tập xử lý bài chưa xong (mục tiêu 80%), thảo luận và bài đồng đẳng. Làm 10 điểm kiểm tra tất cả bài chấm điểm (kể cả bài đã qua dưới 100%) và làm lại tới khi đạt 100% hoặc hết lượt Coursera cho phép.</p>

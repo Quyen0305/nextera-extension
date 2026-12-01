@@ -69,7 +69,7 @@ if (-not [string]::IsNullOrWhiteSpace($ExtensionId)) {
   foreach ($Id in $Detected) { $Ids.Add($Id) }
   if ($Ids.Count -eq 0) {
     Write-Host "Khong tu dong tim thay Extension ID cua thu muc: $ExtDir"
-    Write-Host "Hay mo chrome://extensions (hoac bam nut Copy Extension ID trong popup) va dan ID vao day:"
+    Write-Host "Hay mo chrome://extensions (hoac bam nut Mo vi tri tien ich trong popup) va dan ID vao day:"
     $InputId = (Read-Host 'Extension ID').Trim().ToLowerInvariant()
     if ($InputId -notmatch '^[a-p]{32}$') {
       Write-Error "Extension ID khong hop le (phai gom 32 ky tu a-p)."

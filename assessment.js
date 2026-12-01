@@ -174,6 +174,7 @@ export async function solveAssessment(item,ctx) {
   const previous=[];
   let lastFeedbackId=null;
   let courseContext=null;
+  let courseContextKey=null;
   for(let attempt=0;attempt<maxAttempts;attempt++) {
     let state=(await graphql('QueryState',GET_STATE_QUERY,variables)).SubmissionState?.queryState;
     const bestGrade=currentBestGrade(state);
@@ -210,8 +211,10 @@ export async function solveAssessment(item,ctx) {
     const {lockedResponses,remainingQuestions}=resolveLockedAnswers(questions,previous);
     let aiResponses=[];
     if(remainingQuestions.length) {
-      if(courseContext===null && typeof ctx.loadStudyContext==='function') {
-        try {courseContext=await ctx.loadStudyContext(item,questions);}catch{courseContext='';}
+      const remKey=remainingQuestions.map(q=>q.id).join(',');
+      if(courseContextKey!==remKey && typeof ctx.loadStudyContext==='function') {
+        courseContextKey=remKey;
+        try {courseContext=await ctx.loadStudyContext(item,remainingQuestions);}catch{courseContext='';}
       }
       const aiPayload={questions:remainingQuestions,previous_attempts:previous,...(courseContext?{course_context:courseContext}:{})};
       const result=await askAI(aiPayload,ASSESSMENT_SYSTEM_PROMPT,true);

@@ -2,17 +2,18 @@
 
 Tiện ích trình duyệt Chrome/Edge chuẩn Manifest V3 hỗ trợ điều khiển và hoàn thành tác vụ học tập trên Coursera trực tiếp trong trình duyệt thông qua popup và service worker, tận dụng phiên đăng nhập sẵn có. Không cần Python, máy chủ trung gian hay bước build.
 
-Phiên bản hiện tại: **1.4.1**. Đây là dự án độc lập, không liên kết chính thức với Coursera.
+Phiên bản hiện tại: **1.4.2**. Đây là dự án độc lập, không liên kết chính thức với Coursera.
 
 ## Chức năng
 
 | Thao tác | Phạm vi xử lý | Yêu cầu AI |
 | --- | --- | --- |
 | **Skip video** | Video bài giảng (`lecture`) và bài đọc/slide (`supplement`), tự chờ và xử lý tiếp các mục khóa ngắn hạn khi Coursera mở khóa | Không |
-| **Làm bài tập** | Quiz tự luận/trắc nghiệm (`ungradedAssignment`, `staffGraded`, mục tiêu 80%), thảo luận (`discussionPrompt` gửi `"me"` không cần AI) và bài tập đồng đẳng (`phasedPeer`/`gradedPeer`/`closedPeer`/`peer`: tự nộp bài + chấm bạn học) | Gemini hoặc Perplexity (chỉ dùng cho quiz và bài đồng đẳng dạng văn bản) |
-| **Làm 10 điểm (bài chấm điểm)** | Quét toàn bộ bài kiểm tra chấm điểm (`staffGraded`) đang mở, bao gồm cả các bài đã qua dưới 100%, bỏ qua bài đã 100% và làm lại cho tới khi đạt 100% hoặc hết lượt Coursera cho phép | Gemini hoặc Perplexity |
-| **Tự động đọc ngữ cảnh & khóa đáp án** | Tự trích xuất phụ đề video và nội dung bài đọc cùng module làm tài liệu tham khảo cho AI; khóa cứng các câu đã `CORRECT` và giải mã chính xác câu nhiều lựa chọn (`CHECKBOX`) giữa các lượt làm lại | Dùng chung cấu hình AI |
-| **Kiểm tra & tự cập nhật** | Tự kiểm tra bản mới từ GitHub (không cần cấp thêm quyền mạng), hiển thị phiên bản + thông tin bản cập nhật, hỏi xác nhận và tự tải/cập nhật khi người dùng đồng ý | Không |
+| **Làm bài tập** | Quiz tự luận/trắc nghiệm (`ungradedAssignment`, `staffGraded`, mục tiêu 80%), thảo luận (`discussionPrompt` gửi `"me"` không cần AI) và bài tập đồng đẳng (`phasedPeer`/`gradedPeer`/`closedPeer`/`peer`: tự nộp bài + chấm bạn học); tự rà soát lại 1 lần cuối chống bỏ sót bài mở khóa trễ hoặc lỗi tạm thời | Gemini, Groq, Cerebras, OpenRouter hoặc Perplexity (chỉ dùng cho quiz và bài đồng đẳng dạng văn bản) |
+| **Làm 10 điểm (bài chấm điểm)** | Quét toàn bộ bài kiểm tra chấm điểm (`staffGraded`) đang mở, bao gồm cả các bài đã qua dưới 100%, bỏ qua bài đã 100%, làm lại tới khi đạt 100% hoặc hết lượt Coursera cho phép và rà soát lại 1 lần cuối | Gemini, Groq, Cerebras, OpenRouter hoặc Perplexity |
+| **Nén token phụ đề & khóa đáp án** | Chỉ lấy phụ đề video và bài đọc trong đúng module chứa bài tập (lưu tạm RAM trong phiên chạy), nén token 3 lớp (lọc khẩu ngữ/thẻ âm thanh, trích câu theo IDF từng câu hỏi, co hẹp ngữ cảnh ở lượt làm lại); khóa cứng câu `CORRECT` và giải mã `CHECKBOX` giữa các lượt | Dùng chung cấu hình AI |
+| **Theo dõi tiến độ & mục còn thiếu** | Cập nhật thanh tiến trình ngay sau mỗi mục hoàn tất và hiển thị danh sách mục còn thiếu kèm tên mục, tên module, loại mục và trạng thái khóa | Không |
+| **Kiểm tra & tự cập nhật** | Tự kiểm tra bản mới từ GitHub (không cần cấp thêm quyền mạng), hiển thị phiên bản + thông tin bản cập nhật, hỏi xác nhận và tự tải/cập nhật khi người dùng đồng ý (kèm nút mở thẳng `chrome://extensions/?id=<ID>`) | Không |
 | **Dừng tác vụ** | Ngăn các bước tiếp theo của tác vụ đang chạy | Không |
 
 Popup tự nhận khóa học từ URL dạng `https://www.coursera.org/learn/<slug>/...`. Khi mở nhiều tab Coursera, có thể chọn lại tại **Tùy chọn → Tab Coursera**. API key được lưu riêng cho từng nhà cung cấp trên trình duyệt khi bấm **Lưu API key**.
@@ -24,7 +25,7 @@ Popup tự nhận khóa học từ URL dạng `https://www.coursera.org/learn/<s
 - Chrome hoặc Edge hỗ trợ Manifest V3 (khai báo tối thiểu Chrome **120**).
 - Tài khoản Coursera đã đăng nhập trong cùng hồ sơ trình duyệt và có quyền truy cập khóa học.
 - Giữ tab `https://www.coursera.org` đã chọn mở trong suốt thời gian chạy.
-- Để làm bài bằng AI: API key, model khả dụng và hạn mức tại Gemini hoặc Perplexity.
+- Để làm bài bằng AI: API key, model khả dụng và hạn mức tại Gemini, Groq, Cerebras, OpenRouter hoặc Perplexity.
 - Để chạy bộ kiểm thử mã nguồn: Node.js **24** và npm. Người dùng cuối không cần cài Node.js.
 
 ## Cài đặt

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {stripMarkup, stripVtt, pickSubtitleUrl, findModuleStudyItems, selectRelevantContext, createModuleContextLoader} from '../study.js';
+import {stripMarkup, stripVtt, pickSubtitleUrl, findModuleStudyItems, estimateTokens, compressTranscript, selectRelevantContext, createModuleContextLoader} from '../study.js';
 
 test('stripMarkup and stripVtt produce clean plain text', () => {
   assert.equal(stripMarkup('<co-content><text>Map &amp; &lt;Reduce&gt;</text><li><text>HDFS &quot;blocks&quot;</text></li></co-content>'), 'Map & <Reduce>\nHDFS "blocks"');
@@ -93,4 +93,67 @@ test('createModuleContextLoader fetches lecture transcripts and supplements, cac
   const ctx2 = await loader(snapshot.items[3], [{text:'MapReduce phases', options:[]}]);
   assert.equal(calls.length, callsAfterFirst, 'must reuse cached module materials without re-fetching');
   assert.match(ctx2, /MapReduce splits jobs/);
+});
+
+test('compressTranscript strips cues, fillers, stutters, boilerplate and duplicates while preserving technical syntax', () => {
+  const raw = [
+    '[MUSIC]',
+    '>> Hi everyone, welcome back to this video!',
+    'Instructor: Um, so, well, in this video, we\'re going to talk about',
+    'Hadoop HDFS and ER diagrams.',
+    'Actually, the the default block size is, you know, 128MB (e.g. arr[0] = 3.14, O(n)).',
+    'Actually, the default block size is 128MB (e.g. arr[0] = 3.14, O(n)).',
+    '[APPLAUSE] ♪ upbeat music ♪',
+    'Thanks for watching! See you in the next video.'
+  ].join('\n');
+
+  const out = compressTranscript(raw);
+  assert.doesNotMatch(out, /MUSIC|APPLAUSE|♪|Hi everyone|Thanks for watching|See you in the next/i);
+  assert.doesNotMatch(out, /\b(?:um|you know|the the)\b/i);
+  assert.match(out, /Hadoop HDFS and ER diagrams\./);
+  assert.match(out, /128MB \(e\.g\. arr\[0\] = 3\.14, O\(n\)\)\./);
+  assert.equal((out.match(/128MB/g) || []).length, 1, 'duplicate sentence must be collapsed');
+  assert.ok(estimateTokens(out) < estimateTokens(raw) * 0.55, `expected strong token savings: ${estimateTokens(out)} vs ${estimateTokens(raw)}`);
+});
+
+test('selectRelevantContext compresses below maxChars with adaptive budget, per-question coverage, neighbor pull and dedup', () => {
+  const noiseA = Array.from({length: 25}, (_, i) => `Background anecdote ${i} describes casual campus stories without technical concepts.`).join(' ');
+  const noiseB = Array.from({length: 25}, (_, i) => `Another introductory story ${i} talks about historical travel anecdotes and coffee shops.`).join(' ');
+  const sources = [
+    {
+      title: 'Video: HDFS Architecture',
+      text: `${noiseA} Hadoop HDFS splits files into 128MB blocks. It replicates every block 3 times across DataNodes for fault tolerance. ${noiseB}`
+    },
+    {
+      title: 'Video: HDFS Recap',
+      text: `Hadoop HDFS splits files into 128MB blocks and replicates every block 3 times across DataNodes. ${noiseA}`
+    },
+    {
+      title: 'Video: YARN Scheduler',
+      text: `${noiseB} YARN ResourceManager allocates containers across cluster nodes. ${noiseA}`
+    }
+  ];
+  const questions = [
+    {text: 'How many times does HDFS replicate each 128MB block?', options: [{value: '3'}, {value: '5'}]},
+    {text: 'Which YARN component allocates containers?', options: [{value: 'ResourceManager'}, {value: 'NameNode'}]}
+  ];
+  const rawTotal = sources.map(s => s.text).join('\n');
+  assert.ok(rawTotal.length < 18000, 'raw module fits under maxChars=18000 to verify adaptive compression activates');
+
+  const out = selectRelevantContext(sources, questions, 18000, {charsPerQuestion: 300, minBudget: 500});
+  assert.ok(out.length <= 600, `expected output within adaptive budget 600, got ${out.length}`);
+  assert.match(out, /128MB blocks/);
+  assert.match(out, /replicates every block 3 times/, 'must pull referential neighbor sentence');
+  assert.match(out, /YARN ResourceManager allocates containers/, 'must guarantee coverage for question 2');
+  assert.equal((out.match(/128MB/g) || []).length, 1, 'near-duplicate recap across lectures must be suppressed');
+  assert.ok(estimateTokens(out) < estimateTokens(rawTotal) * 0.25);
+
+  const neighborOut = selectRelevantContext(
+    [{title: 'Video: HDFS', text: `${noiseA} Hadoop HDFS uses a 128MB block size. It achieves fault tolerance through triple replication. ${noiseB}`}],
+    [{text: 'What is the default HDFS block size?', options: [{value: '128MB'}, {value: '64MB'}]}],
+    18000,
+    {charsPerQuestion: 250, minBudget: 250}
+  );
+  assert.match(neighborOut, /128MB block size/);
+  assert.match(neighborOut, /triple replication/, 'must pull referential continuation sentence starting with "It"');
 });

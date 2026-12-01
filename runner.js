@@ -1,8 +1,8 @@
-import {parseSlug,pendingItems,videoTypes,assignmentTypes,gradedAssessmentTypes} from './core.js';
+import {parseSlug,pendingItems,listMissingItems,videoTypes,assignmentTypes,gradedAssessmentTypes} from './core.js';
 import {providers,providerConfigs} from './llm.js';
 import {isTrustedUpdateUrl} from './updater.js';
 const $=id=>document.getElementById(id);
-let state=null,updateInfo=null,updateDismissed=false,updating=false,requesting=false,initialized=false;
+let state=null,updateInfo=null,updateDismissed=false,updating=false,requesting=false,initialized=false,missingKey=null,missingUserToggled=false,missingAutoSetting=false;
 const labels={idle:'Sẵn sàng',loading:'Đang tải',ready:'Đã tải',running:'Đang chạy',stopping:'Đang dừng',stopped:'Đã dừng',done:'Đã kết thúc',error:'Có lỗi',interrupted:'Bị gián đoạn'};
 async function sendRaw(type,options){const response=await chrome.runtime.sendMessage({type,options});if(!response?.ok&&!response?.needsSetup)throw new Error(response?.error||'Không kết nối được tác vụ nền.');return response;}
 async function send(type,options){const response=await sendRaw(type,options);if(response.update!==undefined)renderUpdate(response.update);return response.state;}
@@ -32,12 +32,58 @@ function renderUpdate(info,forceShow=false){
     if(info?.latestVersion)$('updateStatus').textContent=`Đang dùng bản mới nhất (v${current}).`;
   }
 }
+function renderMissing(snapshot,liveDone){
+  const box=$('missingBox'),list=$('missingList'),badge=$('missingCount');
+  if(!snapshot){box.hidden=true;missingKey=null;return;}
+  const items=listMissingItems(snapshot,liveDone);
+  box.hidden=false;
+  badge.textContent=items.length?`${items.length} mục`:'Đủ 100%';
+  const key=items.map(i=>`${i.id}:${i.locked?1:0}:${i.moduleLabel}:${i.name}`).join('|');
+  if(key===missingKey)return;
+  missingKey=key;
+  const frag=document.createDocumentFragment();
+  if(!items.length){
+    const li=document.createElement('li');
+    li.className='missing-empty';
+    li.textContent='Đã hoàn tất toàn bộ mục trong khóa học.';
+    frag.append(li);
+  } else {
+    for(const item of items){
+      const li=document.createElement('li');
+      li.className='missing-item';
+      const top=document.createElement('div');
+      top.className='missing-top';
+      const name=document.createElement('span');
+      name.className='missing-name';
+      name.textContent=item.name;
+      const tag=document.createElement('span');
+      tag.className=item.locked?'missing-tag locked':'missing-tag';
+      tag.textContent=item.locked?`${item.typeLabel} · Khóa`:item.typeLabel;
+      top.append(name,tag);
+      const mod=document.createElement('div');
+      mod.className='missing-mod';
+      mod.textContent=item.moduleLabel;
+      li.append(top,mod);
+      frag.append(li);
+    }
+  }
+  list.replaceChildren(frag);
+  if(!missingUserToggled){
+    missingAutoSetting=true;
+    box.open=items.length>0;
+    missingAutoSetting=false;
+  }
+}
 function matching(){try{return state?.loaded?.slug===parseSlug($('slug').value)&&state.loaded.tabId===Number($('courseTab').value);}catch{return false;}}
 function render(next=state){
   if(!next)return;state=next;const busy=state.busy||requesting;
   $('state').textContent=labels[state.phase]||state.phase;
-  $('completed').textContent=state.stats?.completed??'—';$('total').textContent=state.stats?.total??'—';
-  $('progress').max=state.stats?.total||1;$('progress').value=state.stats?.completed||0;
+  const showTask=Boolean(state.busy && state.stats?.taskTotal>0);
+  $('progressLabel').textContent=showTask?'Đang kiểm tra 10 điểm':'Đã hoàn tất';
+  const progDone=showTask?state.stats.taskDone:(state.stats?.completed??null);
+  const progTotal=showTask?state.stats.taskTotal:(state.stats?.total??null);
+  $('completed').textContent=progDone??'—';$('total').textContent=progTotal??'—';
+  $('progress').max=progTotal||1;$('progress').value=progDone||0;
   $('current').textContent=state.current||'';$('notice').textContent=state.message;
   $('log').textContent=state.logs?.join('\n')||'Chưa có tác vụ.';
   for(const el of document.querySelectorAll('input,select,#load,#allowAI,#saveKey,#deleteKey'))el.disabled=busy;
@@ -46,6 +92,7 @@ function render(next=state){
   const snapshot=state.loaded?.snapshot;
   const count=types=>pendingItems(snapshot.items,snapshot.progress,new Set(),new Set(types)).length;
   $('selected').textContent=snapshot?`${count(videoTypes)} nội dung học · ${count(assignmentTypes)} bài tập`:'';
+  renderMissing(snapshot,state.liveDone);
 }
 async function command(type,options){
   requesting=true;render();
@@ -73,6 +120,7 @@ $('deleteKey').addEventListener('click',async()=>{
   try{await chrome.storage.local.remove(`apiKey_${provider}`);if($('provider').value===provider){$('apiKey').value='';$('keyStatus').textContent='Đã xóa key của nhà cung cấp này.';}}
   catch{$('keyStatus').textContent='Không xóa được API key. Hãy thử lại.';}
 });
+$('missingBox').addEventListener('toggle',()=>{if(!missingAutoSetting)missingUserToggled=true;});
 $('load').addEventListener('click',load);
 $('skipVideo').addEventListener('click',()=>command('start',{types:videoTypes}));
 $('doAssignments').addEventListener('click',()=>command('start',{types:assignmentTypes,maxAttempts:Number($('attempts').value),ai:{provider:$('provider').value,model:$('model').value,key:$('apiKey').value}}));
@@ -102,9 +150,10 @@ $('downloadUpdate').addEventListener('click',()=>{
   if(isTrustedUpdateUrl(url))chrome.tabs.create({url}).catch(()=>{});
 });
 $('dismissUpdate').addEventListener('click',()=>{updateDismissed=true;$('updateBanner').hidden=true;});
-$('copyExtId').addEventListener('click',async()=>{
-  try{await navigator.clipboard.writeText(chrome.runtime.id);$('updateAsk').textContent=`Đã copy Extension ID: ${chrome.runtime.id}`;}
-  catch{$('updateAsk').textContent=`Extension ID: ${chrome.runtime.id}`;}
+$('openExtPage').addEventListener('click',async()=>{
+  const url=`chrome://extensions/?id=${chrome.runtime.id}`;
+  try{await chrome.tabs.create({url});}
+  catch{$('updateAsk').textContent=`Mở thủ công trên thanh địa chỉ: ${url}`;}
 });
 $('confirmUpdate').addEventListener('click',async()=>{
   if(updating)return;
@@ -114,7 +163,7 @@ $('confirmUpdate').addEventListener('click',async()=>{
   try{
     const res=await sendRaw('applyUpdate');
     if(res.needsSetup){
-      $('updateAsk').textContent=`Chưa kích hoạt tự cập nhật trên Windows. Chạy setup-autoupdate.bat 1 lần (ID: ${res.extensionId||chrome.runtime.id}) rồi bấm lại, hoặc tải ZIP thủ công.`;
+      $('updateAsk').textContent='Chưa kích hoạt tự cập nhật trên Windows. Bấm Mở vị trí tiện ích để xem thư mục nguồn, chạy setup-autoupdate.bat 1 lần rồi bấm Cho phép cập nhật lại.';
       $('updateFallback').hidden=false;
       $('updateStatus').textContent=res.error;
     } else if(res.updated){

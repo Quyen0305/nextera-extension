@@ -351,9 +351,13 @@ test('CHECKBOX retry annotates every option with selected status and refuses bli
 });
 test('retry locks already-CORRECT questions deterministically and only sends remaining questions to AI',async()=>{
   let submitNum=0;
-  const aiCalls=[],savedResponses=[];
+  const aiCalls=[],savedResponses=[],contextQueries=[];
   const ctx={
     courseId:'c',targetGrade:1,maxAttempts:2,sleep:async()=>{},log:()=>{},
+    loadStudyContext:async(_item,qs)=>{
+      contextQueries.push(qs.map(q=>q.id));
+      return `ctx:${qs.map(q=>q.id).join(',')}`;
+    },
     askAI:async(prompt)=>{
       aiCalls.push(structuredClone(prompt));
       if(submitNum===0)return {responses:[{question_id:'q1',chosen:['a1']},{question_id:'q2',chosen:['b1']}]};
@@ -381,6 +385,9 @@ test('retry locks already-CORRECT questions deterministically and only sends rem
     }
   };
   await solveAssessment({id:'lock-correct'},ctx);
+  assert.deepEqual(contextQueries,[['p~q1','p~q2'],['p~q2']],'retry must narrow study context to remaining unsolved questions');
+  assert.equal(aiCalls[0].course_context,'ctx:p~q1,p~q2');
+  assert.equal(aiCalls[1].course_context,'ctx:p~q2');
   assert.deepEqual(aiCalls[1].questions.map(q=>q.id),['p~q2']);
   assert.deepEqual(savedResponses[1].map(r=>r.questionId),['p~q1','p~q2']);
   assert.equal(savedResponses[1][0].questionResponse.multipleChoiceResponse.chosen,'a1');

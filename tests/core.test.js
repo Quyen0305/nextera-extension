@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {parseSlug, extractCourse, pendingItems, formatAnswers, runCourse, processBasicItem, videoTypes, assignmentTypes, peerTypes, gradedAssessmentTypes} from '../core.js';
+import {parseSlug, extractCourse, pendingItems, listMissingItems, formatAnswers, runCourse, processBasicItem, videoTypes, assignmentTypes, peerTypes, gradedAssessmentTypes} from '../core.js';
 
 test('only accepts a slug or an actual Coursera course URL', () => {
   assert.equal(parseSlug(' https://www.coursera.org/learn/test-course/home/module/1 '), 'test-course');
@@ -121,4 +121,170 @@ test('pendingItems and runCourse include completed items once when includeComple
   assert.deepEqual(visited, ['g1', 'g2']);
   assert.equal(stats.processed, 2);
   assert.equal(stats.failed, 0);
+});
+
+test('runCourse finalSweep catches newly unlocked, transiently failed, and unfinished items once while skipping permanent blockers and submitted peers', async () => {
+  const done = new Set();
+  const processed = [];
+  const statuses = [];
+  let scanCount = 0;
+  let transientAttempts = 0;
+  let unfinishedAttempts = 0;
+
+  const scan = async () => {
+    scanCount++;
+    // q-delayed unlocks only on the sweep scan (scanCount >= 3)
+    const delayedLocked = scanCount < 3;
+    return {
+      items: [
+        {id:'q-transient', contentSummary:{typeName:'staffGraded'}},
+        {id:'q-unfinished', contentSummary:{typeName:'ungradedAssignment'}},
+        {id:'q-perm', contentSummary:{typeName:'staffGraded'}},
+        {id:'p-peer', contentSummary:{typeName:'phasedPeer'}},
+        {id:'q-delayed', isLocked:delayedLocked, lockedStatus:delayedLocked?'LOCKED':'UNLOCKED', contentSummary:{typeName:'staffGraded'}}
+      ],
+      progress: {elements:[{items:Object.fromEntries([...done].map(id => [id, {progressState:'Completed'}]))}]}
+    };
+  };
+
+  const stats = await runCourse({
+    scan,
+    types: new Set(assignmentTypes),
+    finalSweep: true,
+    sweepDelayMs: 50,
+    sleep: async () => {},
+    onUpdate: u => { if (u.status && !u.item) statuses.push(u.status); },
+    process: async item => {
+      processed.push(item.id);
+      if (item.id === 'q-transient') {
+        transientAttempts++;
+        if (transientAttempts === 1) throw new Error('AI lỗi tạm thời (429)');
+        done.add(item.id);
+        return;
+      }
+      if (item.id === 'q-unfinished') {
+        unfinishedAttempts++;
+        if (unfinishedAttempts >= 2) done.add(item.id);
+        return;
+      }
+      if (item.id === 'q-perm') {
+        throw new Error('Không có lượt làm bài khả dụng.');
+      }
+      if (item.id === 'p-peer') {
+        // Submitted peer stays NotCompleted while waiting for classmate reviews
+        return;
+      }
+      if (item.id === 'q-delayed') {
+        done.add(item.id);
+      }
+    }
+  });
+
+  assert.deepEqual(processed, [
+    'q-transient', 'q-unfinished', 'q-perm', 'p-peer',
+    'q-transient', 'q-unfinished', 'q-delayed'
+  ]);
+  assert.deepEqual(statuses, ['sweeping', 'sweep_found']);
+  assert.equal(stats.completed, 3);
+  assert.equal(stats.failed, 1, 'transient failure must clear on sweep success; only q-perm stays failed');
+  assert.equal(stats.processed, 5);
+});
+
+test('runCourse finalSweep emits sweep_clean and stops after 1 sweep when no missed items remain', async () => {
+  const done = new Set();
+  const statuses = [];
+  const stats = await runCourse({
+    scan: async () => ({
+      items: [{id:'q1', contentSummary:{typeName:'staffGraded'}}],
+      progress: {elements:[{items:Object.fromEntries([...done].map(id => [id, {progressState:'Completed'}]))}]}
+    }),
+    types: new Set(assignmentTypes),
+    finalSweep: true,
+    sweepDelayMs: 0,
+    onUpdate: u => { if (u.status && !u.item) statuses.push(u.status); },
+    process: async item => { done.add(item.id); }
+  });
+  assert.deepEqual(statuses, ['sweeping', 'sweep_clean']);
+  assert.equal(stats.completed, 1);
+  assert.equal(stats.failed, 0);
+});
+
+test('runCourse emits live stats after each item completes before the next scan', async () => {
+  const done = new Set();
+  const snapshotsPerSent = [];
+  let scans = 0;
+  await runCourse({
+    scan: async () => {
+      scans++;
+      return {
+        items: ['a', 'b', 'c'].map(id => ({id, contentSummary:{typeName:'supplement'}})),
+        progress: {elements:[{items:Object.fromEntries([...done].map(id => [id, {progressState:'Completed'}]))}]}
+      };
+    },
+    types: new Set(['supplement']),
+    onUpdate: u => {
+      if (u.status === 'sent') snapshotsPerSent.push({id:u.item.id, completed:u.stats?.completed, pending:u.stats?.pending, scans});
+    },
+    process: async item => { done.add(item.id); }
+  });
+  assert.deepEqual(snapshotsPerSent, [
+    {id:'a', completed:1, pending:2, scans:1},
+    {id:'b', completed:2, pending:1, scans:1},
+    {id:'c', completed:3, pending:0, scans:1}
+  ]);
+
+  const taskSteps = [];
+  await runCourse({
+    scan: async () => ({
+      items: ['g1', 'g2'].map(id => ({id, contentSummary:{typeName:'staffGraded'}})),
+      progress: {elements:[{items:{g1:{progressState:'Completed'}, g2:{progressState:'Completed'}}}]}
+    }),
+    types: new Set(['staffGraded']),
+    includeCompleted: true,
+    onUpdate: u => {
+      if (u.status === 'sent') taskSteps.push([u.item.id, u.stats?.taskDone, u.stats?.taskTotal]);
+    },
+    process: async () => {}
+  });
+  assert.deepEqual(taskSteps, [['g1', 1, 2], ['g2', 2, 2]]);
+});
+
+test('listMissingItems resolves module labels via elementIds, itemGroups and moduleIds order and respects extraDoneIds', () => {
+  const course = extractCourse({
+    elements: [{id:'c1', moduleIds:['m1', 'm2']}],
+    linked: {
+      'onDemandCourseMaterialModules.v1': [
+        {id:'m2', name:'Hadoop Ecosystem', lessonIds:['l2']},
+        {id:'m1', name:'Module 1: Foundations', lessonIds:['l1']}
+      ],
+      'onDemandCourseMaterialLessons.v1': [
+        {id:'l1', elementIds:['item~v1', 'item~q1']},
+        {id:'l2', elementIds:['itemGroup~g1', 'item~p1']}
+      ],
+      'onDemandCourseMaterialPassableItemGroups.v1': [
+        {id:'g1', passableItemGroupChoiceIds:['ch1']}
+      ],
+      'onDemandCourseMaterialPassableItemGroupChoices.v1': [
+        {id:'ch1', itemIds:['q2']}
+      ],
+      'onDemandCourseMaterialItems.v2': [
+        {id:'p1', name:'MapReduce Peer', isLocked:true, contentSummary:{typeName:'phasedPeer'}},
+        {id:'q2', name:'HDFS Quiz', contentSummary:{typeName:'staffGraded'}},
+        {id:'v1', name:'Welcome Video', contentSummary:{typeName:'lecture'}},
+        {id:'q1', name:'Intro Quiz', contentSummary:{typeName:'ungradedAssignment'}}
+      ]
+    }
+  });
+  const snapshot = {...course, progress:{elements:[{items:{v1:{progressState:'Completed'}}}]}};
+  const missing = listMissingItems(snapshot);
+  assert.deepEqual(
+    missing.map(m => [m.id, m.name, m.moduleLabel, m.typeLabel, m.locked]),
+    [
+      ['q1', 'Intro Quiz', 'Module 1: Foundations', 'Luyện tập', false],
+      ['q2', 'HDFS Quiz', 'Module 2: Hadoop Ecosystem', 'Chấm điểm', false],
+      ['p1', 'MapReduce Peer', 'Module 2: Hadoop Ecosystem', 'Đồng đẳng', true]
+    ]
+  );
+  const afterLive = listMissingItems(snapshot, ['q1']);
+  assert.deepEqual(afterLive.map(m => m.id), ['q2', 'p1']);
 });
