@@ -34,7 +34,10 @@ export function estimateTokens(text) {
 export function stripMarkup(value) {
   if (typeof value !== 'string' || !value) return '';
   return value
-    .replace(/<\/(?:text|p|li|div|tr|h[1-6])>|<br\s*\/?>/gi, '\n')
+    .replace(/<img\b[^>]*\balt=(["'])([^"']+)\1[^>]*>/gi, (_, _q, alt) => alt.trim() ? ` [Image: ${alt.trim()}] ` : '')
+    .replace(/<asset\b[^>]*\bname=(["'])([^"']+)\1[^>]*\/?>/gi, (_, _q, name) => name.trim() ? ` [Asset: ${name.trim()}] ` : '')
+    .replace(/<\/t[dh]>/gi, ' | ')
+    .replace(/<\/(?:text|p|li|div|tr|h[1-6]|heading|code|pre|blockquote)>|<br\s*\/?>/gi, '\n')
     .replace(/<[^>]+>/g, '')
     .replace(/&(#x?[0-9a-f]+|[a-z0-9#]+);/gi, (match, code) => {
       const lower = code.toLowerCase();
@@ -50,7 +53,7 @@ export function stripMarkup(value) {
       return match;
     })
     .split(/\r?\n/)
-    .map(line => line.replace(/[ \t]+/g, ' ').trim())
+    .map(line => line.replace(/[ \t]+/g, ' ').replace(/\s*\|\s*$/, '').trim())
     .filter(Boolean)
     .join('\n');
 }
@@ -411,6 +414,8 @@ export function selectRelevantContext(sources = [], questions = [], maxChars = 1
   if (!valid.length) return '';
 
   const qList = Array.isArray(questions) ? questions.filter(Boolean) : [];
+  const extraQuery = typeof options.extraQuery === 'string' ? options.extraQuery.trim() : '';
+  const scoringQueries = extraQuery ? [...qList, {text:extraQuery, options:[]}] : qList;
   const charsPerQuestion = options.charsPerQuestion ?? 950;
   const minBudget = options.minBudget ?? 2400;
   const budget = qList.length > 0
@@ -454,7 +459,7 @@ export function selectRelevantContext(sources = [], questions = [], maxChars = 1
     bySource.get(s.sIdx).push(s);
   }
 
-  const perQuestionRanks = qList.map(q => {
+  const perQuestionRanks = scoringQueries.map(q => {
     const combined = [q?.text || '', ...(q?.options || []).map(o => o?.value || '')].join(' ');
     const {exact:qExact, stems:qStems} = tokenizeWithStems(combined);
     const scored = [];
@@ -624,7 +629,7 @@ export function createModuleContextLoader({api, courseId, getSnapshot, maxItems 
     return null;
   }
 
-  return async function loadStudyContext(targetItem, questions = []) {
+  return async function loadStudyContext(targetItem, questions = [], extraQuery = '') {
     if (typeof api !== 'function' || !targetItem?.id) return '';
     const snap = typeof getSnapshot === 'function' ? getSnapshot() : null;
     const studyItems = findModuleStudyItems(targetItem, snap?.items, snap?.modules, snap?.lessons).slice(0, maxItems);
@@ -640,6 +645,6 @@ export function createModuleContextLoader({api, courseId, getSnapshot, maxItems 
       });
     }
     const sources = studyItems.map(it => itemCache.get(it.id)).filter(Boolean);
-    return selectRelevantContext(sources, questions, maxChars, {charsPerQuestion, minBudget});
+    return selectRelevantContext(sources, questions, maxChars, {charsPerQuestion, minBudget, extraQuery});
   };
 }

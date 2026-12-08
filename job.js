@@ -55,7 +55,7 @@ export class JobController {
         charsPerQuestion:isGroq?700:950,
         minBudget:isGroq?1800:2400
       });
-      const ctx={...run,...transport,signal,maxAttempts,targetGrade,loadStudyContext,askAI:createAI(ai,signal),sleep:ms=>this.wait(ms,signal),log:text=>{this.log(text);this.emit();}};
+      const ctx={...run,...transport,signal,maxAttempts,targetGrade,loadStudyContext,discussionState:{lastPostAt:0,throttledCount:0},askAI:createAI(ai,signal),sleep:ms=>this.wait(ms,signal),log:text=>{this.log(text);this.emit();}};
       const user=await ctx.api('adminUserPermissions.v1',{params:{q:'my'}});
       if(String(user.elements?.[0]?.id)!==run.userId)throw new Error('Tài khoản đã đổi. Tải lại khóa học.');
       const scan=async()=>{

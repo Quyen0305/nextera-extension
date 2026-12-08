@@ -2,7 +2,7 @@
 
 Tiện ích trình duyệt Chrome/Edge chuẩn Manifest V3 hỗ trợ điều khiển và hoàn thành tác vụ học tập trên Coursera trực tiếp trong trình duyệt thông qua popup và service worker, tận dụng phiên đăng nhập sẵn có. Không cần Python, máy chủ trung gian hay bước build.
 
-Phiên bản hiện tại: **1.4.2**. Đây là dự án độc lập, không liên kết chính thức với Coursera.
+Phiên bản hiện tại: **1.4.3**. Đây là dự án độc lập, không liên kết chính thức với Coursera.
 
 ## Chức năng
 

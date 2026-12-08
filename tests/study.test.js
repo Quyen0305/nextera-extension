@@ -156,4 +156,17 @@ test('selectRelevantContext compresses below maxChars with adaptive budget, per-
   );
   assert.match(neighborOut, /128MB block size/);
   assert.match(neighborOut, /triple replication/, 'must pull referential continuation sentence starting with "It"');
+
+  assert.equal(
+    stripMarkup('<table><tr><th>File</th><th>Command</th></tr><tr><td>alice.txt</td><td>wordmedian</td></tr></table><img alt="Cluster topology" src="x.png"><asset name="mapred-site.xml"/>'),
+    'File | Command\nalice.txt | wordmedian\n[Image: Cluster topology] [Asset: mapred-site.xml]'
+  );
+
+  const extraOut = selectRelevantContext(
+    [{title: 'Reading: Hands-On Hadoop', text: `${noiseA} The mapred-site.xml file configures MapReduce to run on YARN in Docker. ${noiseB}`}],
+    [{text: 'What is the output number?', options: []}],
+    18000,
+    {charsPerQuestion: 300, minBudget: 300, extraQuery: 'Run docker cp ./mapred-site.xml hadoop-namenode-1'}
+  );
+  assert.match(extraOut, /mapred-site\.xml file configures MapReduce/);
 });

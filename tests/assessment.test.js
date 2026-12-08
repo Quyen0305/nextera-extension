@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {readQuestions, solveAssessment, forumId, toCml, solveDiscussion} from '../assessment.js';
+import {readQuestions, readQuizContext, solveAssessment, forumId, toCml, solveDiscussion} from '../assessment.js';
 test('unsupported question stops assessment rather than submitting blanks',()=>{
   assert.throws(()=>readQuestions([{__typename:'Submission_FileUploadQuestion',partId:'x'}]),/hỗ trợ/);
 });
@@ -173,6 +173,72 @@ test('solveDiscussion posts "me" in CML without calling AI API',async()=>{
     courseForumQuestionId:'course1~qABC',
     content:{typeName:'cml',definition:{dtdId:'discussion/1',value:'<co-content><text>me</text></co-content>'}}
   });
+});
+test('solveDiscussion spaces consecutive posts and retries politely on HTTP 401 forum flood limit',async()=>{
+  let postTries=0;
+  const sleeps=[],logs=[];
+  const discussionState={lastPostAt:0,throttledCount:0};
+  const ctx={
+    userId:'10001',courseId:'course1',discussionState,discussionSpacingMs:6000,discussionRetryDelaysMs:[15000,30000],
+    sleep:async ms=>{sleeps.push(ms);},log:m=>logs.push(m),
+    api:async(path)=>{
+      if(path.startsWith('onDemandDiscussionPrompts.v1/')) {
+        return {
+          elements:[{promptType:{typeName:'questionPerSession',definition:{courseItemForumQuestionId:'course1~zBlBA~qABC'}}}],
+          linked:{'onDemandDiscussionPromptQuestions.v1':[{id:'10001~course1~zBlBA~qABC'}]}
+        };
+      }
+      postTries++;
+      if(postTries===1) {
+        const err=new Error('Coursera HTTP 401');
+        err.status=401;err.fatal=true;err.retryAfter='20';
+        err.data={errorCode:'rateLimited',message:'Too many posts'};
+        throw err;
+      }
+      return {};
+    }
+  };
+  await solveDiscussion({id:'d1'},ctx);
+  assert.equal(postTries,2);
+  assert.deepEqual(sleeps,[20000],'must honor larger Retry-After on HTTP 401 retry');
+  assert.ok(logs.some(l=>l.includes('HTTP 401') && l.includes('20 giây')));
+  assert.equal(discussionState.throttledCount,0);
+
+  // Second consecutive discussion right after first must pause for discussionSpacingMs
+  await solveDiscussion({id:'d2'},ctx);
+  assert.equal(sleeps.length,2);
+  assert.ok(sleeps[1]>0 && sleeps[1]<=6000,`expected spacing pause <=6000ms, got ${sleeps[1]}`);
+});
+test('solveDiscussion downgrades exhausted POST 401 throttle to non-fatal retryable item error and distinguishes real GET 401 logout',async()=>{
+  const sleeps=[];
+  const discussionState={lastPostAt:0,throttledCount:0};
+  const ctx={
+    userId:'10001',courseId:'course1',discussionState,discussionRetryDelaysMs:[5000],
+    sleep:async ms=>{sleeps.push(ms);},log:()=>{},
+    api:async(path)=>{
+      if(path.startsWith('onDemandDiscussionPrompts.v1/')) {
+        return {elements:[{promptType:{definition:{courseItemForumQuestionId:'course1~z~q1'}}}],linked:{}};
+      }
+      const err=new Error('Coursera HTTP 401');
+      err.status=401;err.fatal=true;err.data={message:'You have created too many posts'};
+      throw err;
+    }
+  };
+  await assert.rejects(
+    solveDiscussion({id:'d-flood'},ctx),
+    e=>e.fatal===false && !e.permanent && e.status===401 && /giới hạn tần suất đăng thảo luận/.test(e.message) && /too many posts/i.test(e.message)
+  );
+  assert.deepEqual(sleeps,[5000]);
+  assert.equal(discussionState.throttledCount,1);
+
+  // Real logout on GET (adminUserPermissions also fails 401) stays fatal=true
+  await assert.rejects(
+    solveDiscussion({id:'d-logout'},{
+      userId:'10001',courseId:'course1',
+      api:async()=>{const err=new Error('Coursera HTTP 401');err.status=401;err.fatal=true;throw err;}
+    }),
+    e=>e.fatal===true && e.status===401
+  );
 });
 test('targetGrade=1 skips items already at 100% (including raw maxScore with late penalty) without AI or attempt',async()=>{
   const ops=[],logs=[];
@@ -392,4 +458,50 @@ test('retry locks already-CORRECT questions deterministically and only sends rem
   assert.deepEqual(savedResponses[1].map(r=>r.questionId),['p~q1','p~q2']);
   assert.equal(savedResponses[1][0].questionResponse.multipleChoiceResponse.chosen,'a1');
   assert.equal(savedResponses[1][1].questionResponse.multipleChoiceResponse.chosen,'b2');
+});
+test('readQuizContext and solveAssessment forward draft instructions and Submission_TextBlock setup blocks to AI and study context',async()=>{
+  const draft={
+    id:'d1',
+    instructions:{overview:{cmlValue:'<co-content><text>Use the Hadoop Docker environment for all questions.</text></co-content>'}},
+    parts:[
+      {__typename:'Submission_TextBlock',partId:'tb1',title:'Setup',body:{cmlValue:'<co-content><text>Run docker cp ./alice.txt hadoop-namenode-1:/opt/hadoop/alice.txt to copy Alice in Wonderland.</text></co-content>'}},
+      {__typename:'Submission_NumericQuestion',partId:'p~q1',questionSchema:{prompt:{cmlValue:'<co-content><text>How many times does Cheshire appear in alice.txt?</text></co-content>'}}},
+      {__typename:'Submission_TextBlock',partId:'tb2',title:'',body:{cmlValue:'<co-content><text>After Question 1, run docker exec -it hadoop-namenode-1 /bin/bash for wordmedian.</text></co-content>'}},
+      {__typename:'Submission_NumericQuestion',partId:'p~q2',questionSchema:{prompt:{cmlValue:'<co-content><text>What is the median word length?</text></co-content>'}}}
+    ]
+  };
+  const onlyQ1=readQuizContext(draft,['p~q1']);
+  assert.equal(onlyQ1.length,2,'must keep overview and top setup block while dropping block appearing after Q1');
+  assert.equal(onlyQ1[0].scope,'overview');
+  assert.equal(onlyQ1[1].scope,'quiz_setup');
+  assert.deepEqual(onlyQ1[1].applies_to,['p~q1']);
+
+  const onlyQ2=readQuizContext(draft,['p~q2']);
+  assert.equal(onlyQ2.length,3,'must keep overview, top setup block, and mid-quiz block preceding Q2');
+  assert.match(onlyQ2[1].text,/Alice in Wonderland/);
+  assert.match(onlyQ2[2].text,/wordmedian/);
+  assert.deepEqual(onlyQ2[2].applies_to,['p~q2']);
+
+  let aiPrompt=null,extraQuerySeen='';
+  const ctx={
+    courseId:'c1',maxAttempts:1,sleep:async()=>{},log:()=>{},
+    loadStudyContext:async(_item,_qs,extra)=>{extraQuerySeen=extra||'';return '### Reading: Hadoop Setup\nalice.txt wordcount guide';},
+    askAI:async(prompt)=>{
+      aiPrompt=structuredClone(prompt);
+      return {responses:[{question_id:'q1',answer:'6'},{question_id:'q2',answer:'4'}]};
+    },
+    graphql:async(op)=>{
+      if(op==='QueryState')return {SubmissionState:{queryState:{allowedAction:'RESUME_DRAFT',attempts:{inProgressAttempt:{id:'att1',draft}}}}};
+      if(op==='Submission_SaveResponses')return {Submission_SaveResponses:{__typename:'Submission_SaveResponsesSuccess',submissionState:{attempts:{inProgressAttempt:{draft:{id:'saved1'}}}}}};
+      if(op==='Submission_SubmitLatestDraft')return {Submission_SubmitLatestDraft:{__typename:'Submission_SubmitLatestDraftSuccess'}};
+      if(op==='AssignmentFeedback')return {SubmissionState:{queryState:{feedback:{feedbackId:'fb1',outcome:{latestScore:2,maxScore:2},parts:[]}}}};
+      throw new Error('Unexpected '+op);
+    }
+  };
+  await solveAssessment({id:'quiz-setup'},ctx);
+  assert.equal(aiPrompt.quiz_instructions.length,3);
+  assert.match(aiPrompt.quiz_instructions[1].text,/alice\.txt/);
+  assert.match(aiPrompt.quiz_instructions[2].text,/hadoop-namenode-1/);
+  assert.match(extraQuerySeen,/Alice in Wonderland/);
+  assert.match(extraQuerySeen,/wordmedian/);
 });

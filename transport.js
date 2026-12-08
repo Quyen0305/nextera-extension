@@ -6,11 +6,12 @@ export async function pageRequest(url, options, timeoutMs=30000, responseType='j
   const controller=new AbortController(), timer=setTimeout(()=>controller.abort(),timeoutMs);
   try {
     const response=await fetch(url,{...options,credentials:'include',signal:controller.signal,redirect:'error'});
+    const retryAfter=response.headers.get('retry-after')||undefined;
     const text=await response.text();
-    if(responseType==='text') return {ok:response.ok,status:response.status,data:text,error:response.ok?null:`Coursera HTTP ${response.status}`};
+    if(responseType==='text') return {ok:response.ok,status:response.status,data:text,retryAfter,error:response.ok?null:`Coursera HTTP ${response.status}`};
     let data=null;
-    if(text) {try{data=JSON.parse(text);}catch{return {ok:false,status:response.status,error:'Coursera không trả về JSON. Kiểm tra đăng nhập hoặc trang xác minh.'};}}
-    return {ok:response.ok,status:response.status,data,error:response.ok?null:`Coursera HTTP ${response.status}`};
+    if(text) {try{data=JSON.parse(text);}catch{return {ok:false,status:response.status,retryAfter,error:'Coursera không trả về JSON. Kiểm tra đăng nhập hoặc trang xác minh.'};}}
+    return {ok:response.ok,status:response.status,data,retryAfter,error:response.ok?null:`Coursera HTTP ${response.status}`};
   } catch(error) { const timedOut=error.name==='AbortError'; return {ok:false,status:0,timedOut,error:timedOut?`Yêu cầu quá ${Math.round(timeoutMs/1000)} giây; trạng thái chưa xác định. Hãy tải lại tiến độ.`:'Không kết nối được Coursera hoặc tab đã đóng.'}; }
   finally{clearTimeout(timer);}
 }
@@ -20,6 +21,7 @@ export function decodeResponse(result) {
     error.fatal=[0,401,403,429].includes(result?.status??0);
     if(result?.status!==undefined)error.status=result.status;
     if(result?.data!==undefined)error.data=result.data;
+    if(result?.retryAfter!==undefined)error.retryAfter=result.retryAfter;
     if(result?.timedOut)error.timedOut=true;
     throw error;
   }

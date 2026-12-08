@@ -20,3 +20,9 @@ test('decodeResponse preserves timedOut flag from pageRequest timeouts',()=>{
 test('decodeResponse returns plain text unchanged when responseType is text',()=>{
   assert.equal(decodeResponse({ok:true,status:200,data:'Plain subtitle text\nLine 2'}),'Plain subtitle text\nLine 2');
 });
+test('decodeResponse preserves retryAfter header on HTTP errors',()=>{
+  assert.throws(
+    ()=>decodeResponse({ok:false,status:401,retryAfter:'30',data:{message:'Too many posts'},error:'Coursera HTTP 401'}),
+    e=>e.fatal===true && e.status===401 && e.retryAfter==='30' && e.data?.message==='Too many posts'
+  );
+});
